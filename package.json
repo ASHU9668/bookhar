@@ -1,0 +1,1 @@
+{"name":"bookkhar-cloudflare-pages","private":true,"version":"1.0.0","type":"module","scripts":{"test":"node --test tests/auth.test.js","dev":"wrangler pages dev dist","deploy":"wrangler pages deploy dist"},"devDependencies":{"wrangler":"^4.0.0"}}

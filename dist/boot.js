@@ -1,0 +1,2 @@
+Auth.init().catch(e=>{console.error(e);document.getElementById('app').innerHTML='<div class="lock-screen"><div class="panel"><h2>Unable to open Bookkhar</h2><p>Allow this browser to use local storage, then reload.</p><button class="btn" onclick="location.reload()">Reload</button></div></div>'});
+if('serviceWorker'in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
