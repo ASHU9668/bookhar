@@ -91,6 +91,7 @@ const Auth=(()=>{
   if(mode==='server'&&user){startWorkspace(user);return}
   if(mode==='local'){let id=sessionStorage.getItem(SESSION_KEY),a=accounts().find(x=>x.id===id);if(a){startWorkspace(publicUser(a));return}}
   if(!maintenanceMode&&sessionStorage.getItem('bookkhar-guest')==='1'){enterWorkspace(null,null);return}
+  if(params.get('view')==='signup'&&!maintenanceMode){show('signup');return}
   show('login',maintenanceMode?'Bookkhar is undergoing maintenance. Administrators can still sign in.':'')
  }
  // Authenticated check-ins contain no journal data. Re-check online sessions periodically.

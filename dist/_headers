@@ -1,0 +1,8 @@
+/app
+  X-Robots-Tag: noindex, follow
+/app.html
+  X-Robots-Tag: noindex, follow
+/admin
+  X-Robots-Tag: noindex, nofollow
+/admin/*
+  X-Robots-Tag: noindex, nofollow
