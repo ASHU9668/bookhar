@@ -38,3 +38,19 @@ test('About page is crawlable, has factual privacy information and internal link
  assert.match(read('sitemap.xml'),/<loc>https:\/\/bookkhar\.com\/about<\/loc>/);
  assert.doesNotMatch(about,/name="robots" content="noindex/);
 });
+
+test('Editorial palette and branded assets are present on all public pages',()=>{
+ const theme=read('editorial.css');
+ assert.match(theme,/--wine:#681d23/);
+ assert.match(theme,/--bg:#f8f0e3/);
+ assert.match(theme,/Baskerville/);
+ for(const p of ['index.html','journal-prompts.html','contact.html','about.html']){
+  const html=read(p);
+  assert.match(html,/href="\/editorial.css"/);
+  assert.match(html,/class="footer-band"/);
+  assert.match(html,/name="theme-color" content="#F8F0E3"/);
+ }
+ assert.match(read('index.html'),/class="hero-band"/);
+ assert.match(read('sw.js'),/\/editorial.css/);
+ for(const p of ['favicon.png','favicon.ico','apple-touch-icon.png','social-preview.png'])assert.ok(existsSync(new URL('../dist/'+p,import.meta.url)));
+});
