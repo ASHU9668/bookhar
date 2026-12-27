@@ -24,3 +24,17 @@ test('Public pages are crawlable and app/admin are excluded from sitemap',()=>{
  assert.match(read('admin/index.html'),/href="\/app"/);
  assert.match(read('sw.js'),/caches.match\('\/app'\)/);
 });
+
+test('About page is crawlable, has factual privacy information and internal links',()=>{
+ const about=read('about.html');
+ assert.match(about,/<title>About Bookkhar \| Digital Journaling &amp; Personal Diaries<\/title>/);
+ assert.match(about,/<link rel="canonical" href="https:\/\/bookkhar\.com\/about">/);
+ assert.match(about,/<meta name="description" content="[^"]+">/);
+ assert.match(about,/local journal storage/);
+ assert.match(about,/href="\/contact"/);
+ assert.match(about,/href="\/journal-prompts"/);
+ assert.match(about,/href="\/app\?view=signup"/);
+ for(const p of ['index.html','journal-prompts.html','contact.html'])assert.match(read(p),/href="\/about"/);
+ assert.match(read('sitemap.xml'),/<loc>https:\/\/bookkhar\.com\/about<\/loc>/);
+ assert.doesNotMatch(about,/name="robots" content="noindex/);
+});
