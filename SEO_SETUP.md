@@ -12,10 +12,10 @@
 Run `npm test`. Deploy this branch in Cloudflare Pages preview (use a separate D1 database and synthetic account). Verify static homepage, guide, all signup/sign-in buttons, guest access, existing login, password reset, admin back link, reload and offline behavior. Check mobile layout, /robots.txt and /sitemap.xml, and verify page source contains the intended tags. Then merge to main to deploy.
 Cloudflare normally serves /app and /journal-prompts from their matching HTML files. Existing root password-recovery links are forwarded to /app?reset=1. Visitors now see a landing page first; their bookshelf opens when they click Open my bookshelf or Log in. Do not change the deployment output directory from dist.
 
-The canonical URL is the currently confirmed production address, https://bookhar.pages.dev/. If you add a custom domain, update every canonical, sitemap, robots sitemap reference and social URL to the chosen primary host, redirect the old domain consistently, and verify the new URL-prefix property. Do NOT move the private workspace to a different host without informing existing users about local storage.
+The canonical production address is https://bookkhar.com/. Canonical metadata, sitemap, robots.txt and social URLs use this custom domain. Keep the original https://bookhar.pages.dev/ accessible until users have backed up and transferred device-local journals, and verify the custom-domain URL-prefix property. Do NOT move the private workspace to a different host without informing existing users about local storage.
 
 ## Google Search Console (requires owner account)
-1. Open https://search.google.com/search-console/ and add a URL-prefix property for https://bookhar.pages.dev/.
+1. Open https://search.google.com/search-console/ and add a URL-prefix property for https://bookkhar.com/.
 2. Choose HTML tag verification and copy its google-site-verification meta tag, or download the exact HTML verification file. Provide that tag/file so it can be added to the repository. Never share passwords or login tokens.
 3. Once deployed, click Verify, then open Sitemaps and submit sitemap.xml. Inspect the homepage and guide URLs and request indexing. Indexing is not guaranteed or instantaneous.
 
