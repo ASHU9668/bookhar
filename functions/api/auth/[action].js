@@ -1,3 +1,4 @@
+import {adminEmail, maintenance, suspended, activityStatement, loginStatement} from '../../lib/control.js';
 import {createHash,createHmac,randomBytes,randomInt,scrypt,timingSafeEqual} from 'node:crypto';
 import {Buffer} from 'node:buffer';
 const TTL=600,COOLDOWN=60,MAX_TRIES=5,MAX_SENDS=4,SESSION_TTL=604800,COOKIE='bookkhar_session',HASH_SCHEME='scrypt-32768-8-3';
@@ -32,7 +33,7 @@ async function readBody(request){if(!(request.headers.get('Content-Type')||'').t
 async function rate(env,label,max,windowSec){const k=keyed(env,'rate|'+label),t=now();let r=await q(env.DB,`INSERT INTO rate_limits(key,count,ends_at) VALUES(?,1,?)
   ON CONFLICT(key) DO UPDATE SET count=CASE WHEN ends_at<=? THEN 1 ELSE count+1 END, ends_at=CASE WHEN ends_at<=? THEN excluded.ends_at ELSE ends_at END RETURNING count`,k,t+windowSec,t,t).first();return Number(r.count)<=max}
 async function clean(env){const t=now();await env.DB.batch([q(env.DB,'DELETE FROM otp_challenges WHERE expires_at<=?',t),q(env.DB,'DELETE FROM sessions WHERE expires_at<=?',t),q(env.DB,'DELETE FROM rate_limits WHERE ends_at<=?',t)])}
-async function currentUser(env,request){const token=sessionToken(request);if(!token)return null;return await q(env.DB,`SELECT u.* FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token_hash=? AND s.expires_at>? AND s.session_version=u.session_version`,tokenHash(token),now()).first()}
+async function currentUser(env,request){const token=sessionToken(request);if(!token)return null;return await q(env.DB,`SELECT u.* FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token_hash=? AND s.expires_at>? AND s.session_version=u.session_version AND NOT EXISTS (SELECT 1 FROM account_controls c WHERE c.user_id=u.id AND c.suspended=1)`,tokenHash(token),now()).first()}
 async function sendMail(env,email,code,purpose){
   const signup=purpose==='signup',action=signup?'create your Bookkhar account':'reset your Bookkhar password';
   const html='<!doctype html><html><body style="margin:0;background:#fffbf3;color:#342d53;font:16px Arial,sans-serif;padding:24px"><div style="margin:0 auto;max-width:520px;padding:32px;background:#fff;border:1px solid #e3dedb;border-radius:16px"><h1 style="font:32px Georgia,serif;font-weight:400;color:#342d53">bookkhar</h1><h2 style="font:24px Georgia,serif">Your verification code</h2><p>Enter this code to '+action+'.</p><div style="background:#eee9fa;padding:24px;text-align:center;border-radius:12px;font-size:36px;font-weight:bold;letter-spacing:9px">'+code+'</div><p>This one-time code expires in 10 minutes.</p><p style="color:#716984">Never share this code. If you did not request it, you can ignore this email.</p></div></body></html>';
@@ -102,6 +103,7 @@ async function verifySignup(context,id,code){
    q(db,`INSERT OR IGNORE INTO users(id,email,name,password_salt,password_hash,hash_scheme,session_version,created_at,email_verified_at)
       SELECT ?,email,name,password_salt,password_hash,?,0,?,? FROM otp_challenges WHERE id=? AND consumed_by=?`,uid,HASH_SCHEME,t,t,id,nonce),
    q(db,`INSERT INTO sessions(token_hash,user_id,session_version,expires_at) SELECT ?,id,session_version,? FROM users WHERE id=?`,tokenHash(session),t+SESSION_TTL,uid),
+   loginStatement(db,uid,t),activityStatement(db,uid,t),
    q(db,'DELETE FROM otp_challenges WHERE id=? AND consumed_by=?',id,nonce)
  ]);
  if(changes(b[0])!==1)return invalidOtp();
@@ -127,9 +129,12 @@ async function login(context,email,password){
  const user=await q(db,'SELECT * FROM users WHERE email=?',email).first();
  const calculated=await hashPassword(password,user?.password_salt||'00'.repeat(16));
  if(!user||user.hash_scheme!==HASH_SCHEME||!safeEq(calculated,user.password_hash))return error(401,'Email or password is incorrect.');
+ if(await suspended(context.env,user.id))return error(403,'This account is suspended. Contact support.');
+ if(await maintenance(context.env)&&!adminEmail(context.env,user.email))return error(503,'Bookkhar is temporarily undergoing maintenance.');
  const session=rand(32),t=now(),old=sessionToken(context.request);
  // The hash/version check prevents a login racing a password reset from establishing a valid session.
- const statements=[q(db,`INSERT INTO sessions(token_hash,user_id,session_version,expires_at) SELECT ?,id,session_version,? FROM users WHERE id=? AND password_hash=? AND session_version=?`,tokenHash(session),t+SESSION_TTL,user.id,user.password_hash,user.session_version)];
+ const statements=[q(db,`INSERT INTO sessions(token_hash,user_id,session_version,expires_at) SELECT ?,id,session_version,? FROM users WHERE id=? AND password_hash=? AND session_version=? AND NOT EXISTS (SELECT 1 FROM account_controls WHERE user_id=users.id AND suspended=1)`,tokenHash(session),t+SESSION_TTL,user.id,user.password_hash,user.session_version)];
+ statements.push(loginStatement(db,user.id,t),activityStatement(db,user.id,t));
  if(old)statements.push(q(db,'DELETE FROM sessions WHERE token_hash=?',tokenHash(old)));
  const result=await db.batch(statements);if(changes(result[0])!==1)return error(401,'Password changed. Please log in again.');
  return json(200,{user:publicUser(user)},cookie(session,SESSION_TTL,context.request));
@@ -137,9 +142,9 @@ async function login(context,email,password){
 export async function onRequest(context){
  const {request,env}=context,action=String(context.params.action||'');
  if(request.method==='GET'&&action==='status'){
-   let setup=ready(env),emailOtpEnabled=mailReady(env),user=null;
-   if(setup){try{await q(env.DB,'SELECT id FROM users LIMIT 1').first();user=await currentUser(env,request)}catch{setup=false;emailOtpEnabled=false}}
-   return json(200,{mode:'server',emailOtpEnabled:setup&&emailOtpEnabled,user:user?publicUser(user):null});
+   let setup=ready(env),emailOtpEnabled=mailReady(env),user=null,maintenanceMode=false;
+   if(setup){try{await q(env.DB,'SELECT id FROM users LIMIT 1').first();user=await currentUser(env,request);maintenanceMode=await maintenance(env);if(maintenanceMode&&user&&!adminEmail(env,user.email))user=null;if(user)await activityStatement(env.DB,user.id).run()}catch{return error(503,'Account service unavailable. Check database migration.')}}
+   return json(200,{mode:'server',emailOtpEnabled:setup&&emailOtpEnabled,user:user?publicUser(user):null,...(maintenanceMode?{maintenance:true}:{} )});
  }
  if(request.method!=='POST')return error(405,'Method not allowed.');
  if(request.headers.get('Origin')!==new URL(request.url).origin)return error(403,'This request did not originate from Bookkhar.');
@@ -150,6 +155,7 @@ export async function onRequest(context){
    if(!(await rate(env,'ip|'+action+'|'+ip,action==='logout'?40:15,300)))return error(429,'Too many attempts. Try again in a few minutes.');
    if(['login','forgot','signup'].includes(action)&&emailOK(email)&&!(await rate(env,'email|'+action+'|'+email,8,300)))return error(429,'Too many attempts. Try again in a few minutes.');
    if(randomInt(0,50)===0)context.waitUntil(clean(env).catch(()=>{}));
+   if(['signup','verify-signup'].includes(action)&&await maintenance(env))return error(503,'Bookkhar is temporarily undergoing maintenance.');
    if(action==='signup'){if(typeof body.name!=='string'||!body.name.trim()||body.name.trim().length>80||!emailOK(email)||!passwordOK(body.password))return error(400,'Enter your name, a valid email and a password of 10–128 characters.');return await issue(context,email,'signup',body.name.trim(),body.password)}
    if(action==='verify-signup')return await verifySignup(context,body.challengeId,body.otp);
    if(action==='forgot'){if(!emailOK(email))return error(400,'Enter a valid email address.');return await issue(context,email,'reset')}

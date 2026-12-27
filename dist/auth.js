@@ -3,6 +3,7 @@
    They provide local access gating and recovery, not encryption of journal storage. */
 const Auth=(()=>{
  const ACCOUNT_KEY='bookkhar-local-accounts-v1', SESSION_KEY='bookkhar-local-session-v1', MODE_KEY='bookkhar-auth-last-mode-v1';
+ let maintenanceMode=false;
  let mode=location.protocol==='file:'?'local':'server',user=null,emailOtp=false,screen='login',busy=false,createdCode='',message='',pendingUser=null,challenge=null,challengeEmail='',challengePurpose='',resendUntil=0,expiresAt=0,otpTimer=null;
  const byId=id=>document.getElementById(id);
  const e=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -63,7 +64,7 @@ const Auth=(()=>{
  }
  function error(msg){const n=byId('auth-error');if(n){n.textContent=msg;n.classList.remove?.('success');n.classList.add('visible')}}
  function setBusy(v){busy=v;let b=byId('auth-form')?.querySelector('button[type=submit]');if(b){b.disabled=v;if(v){b.dataset.label=b.textContent;b.textContent='Please wait…'}else if(b.dataset.label)b.textContent=b.dataset.label}}
- function startWorkspace(u){user=u;pendingUser=null;sessionStorage.removeItem('bookkhar-guest');localStorage.setItem(MODE_KEY,mode);enterWorkspace(user,workspace());}
+ function startWorkspace(u){if(u?.mode==='server')maintenanceMode=false;user=u;pendingUser=null;sessionStorage.removeItem('bookkhar-guest');localStorage.setItem(MODE_KEY,mode);enterWorkspace(user,workspace());}
  async function submit(ev){if(ev.target.id!=='auth-form')return;ev.preventDefault();if(busy)return;let kind=screen,email=emailNorm(byId('auth-email')?.value||''),name=byId('auth-name')?.value||'',password=byId('auth-password')?.value||'',confirm=byId('auth-confirm')?.value,recovery=byId('auth-recovery')?.value||'',otp=(byId('auth-otp')?.value||'').trim();setBusy(true);try{
   if(kind==='login'){if(!isEmail(email)||!password)throw Error('Enter your email address and password.');let d=mode==='server'?await api('login',{email,password}):await localLogin(email,password);clearChallenge();startWorkspace({...d.user,mode});}
   else if(kind==='signup'&&mode==='server'&&emailOtp){validate(name,email,password,confirm,true);let d=await api('signup',{name,email,password});setChallenge(d,email,'signup');show('signup-otp')}
@@ -75,7 +76,7 @@ const Auth=(()=>{
  }catch(ex){error(ex.message||'Something went wrong. Please try again.')}finally{setBusy(false);refreshCountdown()}}
  async function action(ev){let b=ev.target.closest('[data-auth]');if(!b)return;ev.preventDefault();const a=b.dataset.auth;if(busy&&a!=='toggle-password')return;
  if(a==='toggle-password'){let input=byId(b.dataset.target);input.type=input.type==='password'?'text':'password';b.textContent=input.type==='password'?'Show':'Hide';b.setAttribute('aria-label',input.type==='password'?'Show password':'Hide password');return}
- if(a==='guest'){clearChallenge();user=null;localLogout();sessionStorage.setItem('bookkhar-guest','1');enterWorkspace(null,null);return}
+ if(a==='guest'){if(maintenanceMode){error('Bookkhar is temporarily undergoing maintenance. Try again later.');return}clearChallenge();user=null;localLogout();sessionStorage.setItem('bookkhar-guest','1');enterWorkspace(null,null);return}
  if(a==='resend'){if(!challenge||Date.now()<resendUntil||Date.now()>=expiresAt)return;setBusy(true);refreshCountdown();try{let d=await api('resend',{challengeId:challenge});setChallenge(d,challengeEmail,challengePurpose);const n=byId('auth-error');if(n){n.textContent=challengePurpose==='signup'?'A new code was sent. Check your email.':'A new code was requested. Check your email.';n.classList.add('visible','success')}let input=byId('auth-otp');if(input)input.value='';}catch(ex){error(ex.message)}finally{setBusy(false);refreshCountdown()}return}
  if(a==='copy-code'){try{await navigator.clipboard.writeText(createdCode);b.textContent='Copied'}catch{const range=document.createRange();range.selectNodeContents(byId('recovery-code'));getSelection().removeAllRanges();getSelection().addRange(range);b.textContent='Select and copy'}return}
  if(a==='continue'){if(!byId('saved-code')?.checked){error('Please confirm that you’ve saved the recovery code.');return}let kind=screen;createdCode='';if(kind==='recovery'&&pendingUser)startWorkspace(pendingUser);else show('login','Password changed. Log in with your new password.');return}
@@ -85,12 +86,28 @@ const Auth=(()=>{
  function accountUI(){return '<button class="profile-pill" data-a="account" aria-label="'+(user?'Account settings':'Sign in')+'"><span class="profile-avatar">'+e(user?user.name.slice(0,1).toUpperCase():'G')+'</span><span class="profile-text">'+e(user?user.name:'Guest')+'</span>'+ic('down')+'</button>'}
  function accountDialog(){if(!user){openDialog('Your account','<p>Continue using your guest journals, or log in to a separate personal bookshelf. Guest journals remain available when you return as a guest.</p>',btn('Log in or sign up','auth-open','','lock'));return}openDialog('Your account','<div class="account-info"><span class="profile-avatar">'+e(user.name[0].toUpperCase())+'</span><div><strong>'+e(user.name)+'</strong><p class="small muted">'+e(user.email)+'</p></div></div><hr><p class="small muted">'+(mode==='server'?'Server account · journal data remains on this device.':'Device-local account · this does not encrypt your data or sync to other devices.')+'</p>',btn('Sign out','auth-logout','secondary','lock'))}
  function openLogin(){if(typeof exportBusy!=='undefined'&&exportBusy){toast('Please wait for your PDF export to finish before switching accounts.');return}closeDialog();leaveWorkspace();sessionStorage.removeItem('bookkhar-guest');show('login')}
- async function init(){show('loading');document.addEventListener('submit',submit);document.addEventListener('click',action);if(location.protocol==='http:'||location.protocol==='https:'){try{const controller=new AbortController();let timer=setTimeout(()=>controller.abort(),5000);const r=await fetch('/api/auth/status',{credentials:'same-origin',cache:'no-store',signal:controller.signal});clearTimeout(timer);if(r.ok&&(r.headers.get('content-type')||'').includes('application/json')){let d=await r.json();if(d.mode==='server'){mode='server';emailOtp=!!d.emailOtpEnabled;user=d.user?{...d.user,mode}:null;localStorage.setItem(MODE_KEY,'server')}}}catch{}}
+ async function init(){show('loading');document.addEventListener('submit',submit);document.addEventListener('click',action);if(location.protocol==='http:'||location.protocol==='https:'){try{const controller=new AbortController();let timer=setTimeout(()=>controller.abort(),5000);const r=await fetch('/api/auth/status',{credentials:'same-origin',cache:'no-store',signal:controller.signal});clearTimeout(timer);if(r.ok&&(r.headers.get('content-type')||'').includes('application/json')){let d=await r.json();if(d.mode==='server'){mode='server';emailOtp=!!d.emailOtpEnabled;maintenanceMode=!!d.maintenance;user=d.user?{...d.user,mode}:null;localStorage.setItem(MODE_KEY,'server')}}}catch{}}
   let params=new URLSearchParams(location.search);if(params.get('reset')){if(window.history.replaceState)window.history.replaceState({},'',location.pathname);show('forgot','Reset links have been replaced with email verification codes. Request a new code.');return}
   if(mode==='server'&&user){startWorkspace(user);return}
   if(mode==='local'){let id=sessionStorage.getItem(SESSION_KEY),a=accounts().find(x=>x.id===id);if(a){startWorkspace(publicUser(a));return}}
-  if(sessionStorage.getItem('bookkhar-guest')==='1'){enterWorkspace(null,null);return}
-  show('login')
+  if(!maintenanceMode&&sessionStorage.getItem('bookkhar-guest')==='1'){enterWorkspace(null,null);return}
+  show('login',maintenanceMode?'Bookkhar is undergoing maintenance. Administrators can still sign in.':'')
  }
+ // Authenticated check-ins contain no journal data. Re-check online sessions periodically.
+ let checking=false;
+ async function checkOnline(){
+  if(checking||document.hidden||mode!=='server'||location.protocol==='file:'||busy)return;
+  checking=true;try{
+   const d=await api('status');if(d.mode!=='server')return;
+   maintenanceMode=!!d.maintenance;
+   const hasWorkspace=typeof activeWorkspace!=='undefined'&&activeWorkspace;
+   if(hasWorkspace&&((user&&!d.user)||(!user&&maintenanceMode))){
+    if(typeof exportBusy!=='undefined'&&exportBusy)return;
+    clearChallenge();leaveWorkspace();user=null;sessionStorage.removeItem('bookkhar-guest');
+    show('login',maintenanceMode?'Bookkhar is temporarily undergoing maintenance.':'Your online session ended. Please log in again.');
+   }
+  }catch{}finally{checking=false}
+ }
+ if(location.protocol!=='file:'){setInterval(checkOnline,60000);document.addEventListener('visibilitychange',checkOnline);}
  return {init,logout,openLogin,accountUI,accountDialog,get user(){return user},get mode(){return mode}}
 })();

@@ -1,25 +1,32 @@
-# Bookkhar admin dashboard
+# Bookkhar administration — V2
 
-A protected user directory is served at `/admin/` (for example `https://bookhar.pages.dev/admin/`).
+## Deploy safely (existing installation)
+1. In Cloudflare Workers & Pages, open the existing Bookkhar Pages project. Confirm the production D1 binding is named `DB`, the existing `OTP_SECRET`, Brevo variables and nodejs_compat are unchanged, and `ADMIN_EMAILS` contains only verified trusted Bookkhar admin emails. Never expose these settings in frontend files.
+2. Back up the existing D1 database using Cloudflare Time Travel/export before changing it. Use a separate preview D1 with a copy of the schema and **synthetic test users**, not production personal information.
+3. Run `migrations/0002_admin_v2.sql` against the preview DB. In the Cloudflare D1 console, run the SQL file's contents. Alternatively with a locally configured Wrangler account: `npx wrangler d1 execute YOUR_PREVIEW_DB --remote --file=migrations/0002_admin_v2.sql`. For local tests the migration is automatically exercised using SQLite.
+4. Deploy this branch to preview, with the preview DB binding and preview administrator allowlist. Verify the smoke-test checklist below. **Do not merge until the preview passes.**
+5. Apply the same migration to the existing production D1 database **before** merging/deploying V2. The SQL is additive and repeatable: no ALTER/DROP or destructive changes; existing accounts, hashes, sessions and OTP challenges remain intact. The migration adds tables/indexes and two default settings. The existing V1 code remains compatible with the added tables.
+6. Merge the PR. Let Cloudflare deploy main, or retry the deployment. Open the public app, log in using your approved verified admin account, and visit `/admin/` on the same domain (e.g. `https://bookhar.pages.dev/admin/`). Do not create a separate admin password.
+7. If deployment is unhealthy, roll back to V1 code; leave the additive tables in place. **Important:** while V1 runs, V2 suspension and maintenance enforcement are not available. Disable maintenance before a planned rollback and consider Cloudflare Access to block app access if required; V2 deletion and session revocations cannot be undone by rolling back code.
 
-## Setup (required before admin access works)
+For a new install, `schema.sql` includes the V2 tables. The migration is still safe to rerun. Do not delete or reset the database.
 
-In Cloudflare Workers & Pages > your Pages project > Settings > Variables and Secrets, add the **server-side** environment variable `ADMIN_EMAILS` containing the comma-separated email addresses allowed to administer the site (example `owner@example.com`). Add to both production and preview as appropriate, then redeploy. Do not put this value in public frontend assets. The email must belong to a verified Bookkhar server account, so log in through the normal app first. Avoid using temporary/personal-sharing addresses for admin access.
+## Verification checklist
+- Run `npm test` on Node 22.13+ (Node 24 recommended). Tests use an in-memory SQLite stand-in for D1 and mocked Brevo; they never send real OTP messages.
+- Preview: sign up a test reader using OTP, login, reset password, and log out. Confirm existing login works after migration.
+- Visit /admin/ signed out and as a regular user: all admin APIs must deny access; administrator must see the directory.
+- Suspend a test reader, confirm a fresh login fails, and check existing tab on next foreground/check-in (up to 60 seconds). Restore then successfully log in. Verify admin targets cannot be modified.
+- Export CSV; verify formula-like names are neutralized. Delete only a disposable test account by typing its exact email. Verify server account/session/activity/feedback is gone and journals are not uploaded/deleted.
+- Publish an announcement, open Updates in the app, submit feedback from the signed-in reader, and close/reopen it in Admin. Check audit log for management actions.
+- Enable maintenance, verify guest/reader online access is blocked and admin can still login and disable it. Test with preview only first.
+- Verify users and analytics pages on desktop and narrow/mobile screens. Check DevTools network: no password hashes, OTP, or journals reach admin/community endpoints.
 
-The dashboard is intentionally fail-closed: if ADMIN_EMAILS is not configured or a user does not have a valid, same-site Bookkhar session and a matching email, its API returns 403.
-
-## Features
-
-- Total user count, new registrations in the past seven days, currently valid sessions.
-- Paginated (25 per page) searchable directory with signup dates, verification, and valid session counts.
-- Revoke other users' sessions to sign them out (account and password remain intact).
-- Only Cloudflare D1 *server* accounts are listed. Guest/device-local accounts cannot be seen centrally. Journal data is device-local and **not** available to admins.
-- Admin authorization runs in the server API on every request. No passwords, password hashes, verification codes, secrets or private journal content are returned.
-
-## Operational notes
-
-The UI is served as public static files, but all user data and mutations require server-side authorization. If you require hiding the admin HTML itself, place the route behind Cloudflare Access as an additional layer. `ADMIN_EMAILS` protects the APIs, not the public HTML shell.
-
-Revocation terminates sessions but does not disable an account permanently; users can log in again with the correct credentials. For stronger enforcement, add database-backed suspended-user status and check it consistently in the normal auth handlers before enabling suspension actions.
-
-The signup table has no IP tracking or analytics fields. The dashboard must not claim to report activity that the backend does not store.
+## Feature boundaries and metrics
+- User directory includes Cloudflare D1 server accounts only, 25 per page, search and status filter. Export is admin-only, capped at 50,000 rows and logs the action. Export files contain personal data: keep them private.
+- Suspension is reversible. Session revoke invalidates existing server sessions, but the user may sign in again. Admin allowlist accounts are protected from moderation. Password reset continues to use existing Brevo OTP; a suspended account remains suspended after reset.
+- Deletion removes the server user, OTP challenges, sessions, daily activity, and feedback; opaque administrative audit events are retained. A subsequent signup is a new account with a different ID and will not automatically reconnect to the old device-local journal workspace. No local journal is erased. Back up journals before deleting a server account if the reader needs them.
+- Last login is set on successful login or OTP signup after deployment. Existing users start with an unknown last-login value. Daily activity is one unique authenticated check-in per account per UTC day (successful login/signup or status check). Browser checks once a minute while visible and on foregrounding; this is an approximation of online active readers, not reading duration, page views, or guest activity. UTC DAU/WAU/MAU = distinct accounts today/last 7/last 30 calendar days. The tracking start date is initialized on migration. Early windows are partial; historical logins cannot be reconstructed.
+- Signup counts use creation dates of currently registered users; deleted accounts disappear from historical totals. Weekly/monthly breakdowns show recorded cohorts in the last ~12 weeks/year, with partial edge periods; daily charts show 30/90 UTC days. Retention is exact-day D1/D7/D30 returning activity for users created since migration, and excludes incomplete days and deleted accounts. No journal content is used in any calculation.
+- Announcements are public plain-text updates accessible from the app's Updates control; unpublished drafts are admin-only. Keep announcements free of personal data. Feedback is explicitly submitted by authenticated readers, capped at five per account per day and 2,000 characters. No automatic journal collection. Dashboard lists latest 100 announcements, 200 feedback items and 200 audit entries.
+- Maintenance blocks online signup and reader login, hides non-admin active sessions from the status API, and blocks feedback. Existing online workspaces exit on next visible poll, preserving local data. Password recovery remains available; admin login and dashboard remain available. Offline/disconnected copies and cached older clients cannot be remotely locked or wiped; this is not a substitute for Cloudflare Access.
+- Server endpoints require a valid session and configured allowlist for every privileged action. Same-origin checks protect mutations. No hashes, session tokens, OTP codes, journals, or private credentials are returned. Admin audit events retain target IDs, action and timestamp, not journal data.
