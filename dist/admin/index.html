@@ -1,15 +1,4 @@
-<!doctype html>
-<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#fffbf3">
-<title>Bookkhar — Administration</title><link rel="stylesheet" href="./style.css"></head>
-<body><div class="shell">
-<header class="top"><div><a class="brand" href="/">✦ bookkhar</a><span class="eyebrow">ADMINISTRATION</span></div><a class="link" href="/">← Back to Bookkhar</a></header>
-<section class="intro"><div><p class="eyebrow">PRIVATE WORKSPACE</p><h1>Your community,<br><em>at a glance.</em></h1><p>Review registered accounts and manage active sessions.</p></div><div class="identity" id="identity">Checking permissions…</div></section>
-<div id="notice" class="notice" role="status" hidden></div>
-<main id="dashboard" hidden>
-<div class="metrics"><article><span>Total users</span><strong id="total">—</strong><small>Verified accounts</small></article><article><span>New this week</span><strong id="new">—</strong><small>Last seven days</small></article><article><span>Active sessions</span><strong id="sessions">—</strong><small>Currently valid sessions</small></article></div>
-<section class="panel"><div class="panel-head"><div><p class="eyebrow">DIRECTORY</p><h2>Registered readers</h2></div><label class="search"><span class="sr-only">Search users</span><input id="search" type="search" placeholder="Search names or emails…" autocomplete="off"></label></div>
-<div class="table-scroll"><table><thead><tr><th>Reader</th><th>Joined</th><th>Verified</th><th>Sessions</th><th>Management</th></tr></thead><tbody id="rows"></tbody></table></div>
-<div class="pager"><span id="pagination"></span><div><button type="button" id="prev">Previous</button><button type="button" id="next">Next</button></div></div></section>
-<p class="footnote">For privacy, Bookkhar journal entries remain on readers' devices and cannot be viewed in this dashboard. Revoking sessions signs a reader out; it does not delete their account.</p>
-</main></div><script src="./admin.js" defer></script></body></html>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Bookkhar — Admin</title><link rel="stylesheet" href="./style.css"></head>
+<body><div class="shell"><header class="top"><a class="brand" href="/">✦ bookkhar</a><div><span id="identity">Checking access…</span> <a class="link" href="/">Back to app ↗</a></div></header><div id="notice" class="notice" role="status" hidden></div>
+<main id="dashboard" hidden><nav id="nav" aria-label="Administration"><button data-tab="overview" aria-current="page">Overview</button><button data-tab="users">Users</button><button data-tab="analytics">Analytics</button><button data-tab="announcements">Announcements</button><button data-tab="feedback">Feedback</button><button data-tab="audit">Audit log</button><button data-tab="settings">Settings</button></nav>
+<div id="content" aria-live="polite"></div></main></div><script src="./admin.js" defer></script></body></html>

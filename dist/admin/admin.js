@@ -1,29 +1,55 @@
 'use strict';
-const $=id=>document.getElementById(id);
-let page=1,pages=1,search='',timer;
-const fmt=t=>t?new Date(t*1000).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'}):'—';
-const escaped=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const message=text=>{$('notice').textContent=text;$('notice').hidden=!text};
-async function api(path,options={}){const res=await fetch('/api/admin/'+path,{credentials:'same-origin',cache:'no-store',...options});let data;try{data=await res.json()}catch{throw Error('Server response could not be read.')}if(!res.ok)throw Error(data.error||'Request failed.');return data}
-async function load(){
+const $=id=>document.getElementById(id), content=$('content');
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const date=t=>t?new Date(Number(t)*1000).toLocaleString():'Not recorded';
+const utc=d=>new Date(d*86400000).toISOString().slice(0,10);
+let tab='overview',page=1,pages=1,search='',status='',seq=0,cache=[],timer;
+const notice=(s='',ok=false)=>{$('notice').textContent=s;$('notice').hidden=!s;$('notice').classList.toggle('ok',ok)};
+async function api(path,data){const r=await fetch('/api/admin/'+path,{credentials:'same-origin',cache:'no-store',...(data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})});let d;try{d=await r.json()}catch{throw Error('Admin service unavailable.')}if(!r.ok)throw Error(d.error||'Request failed.');return d}
+const heading=(title,sub)=>'<div class="heading"><h1>'+title+'</h1><p>'+sub+'</p></div>';
+const metric=(name,value,desc)=>'<article><span>'+name+'</span><strong>'+value+'</strong><small>'+desc+'</small></article>';
+const panel=(title,body)=>'<section class="panel"><div class="panel-head"><h2>'+title+'</h2></div><div class="panel-body">'+body+'</div></section>';
+const table=(cols,rows)=>'<div class="table-scroll"><table><thead><tr>'+cols.map(c=>'<th>'+c+'</th>').join('')+'</tr></thead><tbody>'+ (rows.length?rows.join(''):'<tr><td colspan="'+cols.length+'">No records yet.</td></tr>')+'</tbody></table></div>';
+const action=(name,cmd,uid,extra='')=>'<button type="button" data-action="'+cmd+'" data-id="'+esc(uid)+'" '+extra+'>'+name+'</button>';
+function chart(rows,today,days,tracking=0){const map=new Map(rows.map(r=>[r.day,r.n])),vals=Array.from({length:days},(_,i)=>{const d=today-days+1+i;return {d,n:d<tracking?null:map.get(d)||0}}),max=Math.max(1,...vals.map(v=>v.n||0));return '<div class="chart">'+vals.map(v=>'<div class="bar" style="height:'+(v.n===null?0:Math.max(2,100*v.n/max))+'%;opacity:'+(v.n===null?0:1)+'" title="'+utc(v.d)+': '+(v.n===null?'Not tracked':v.n)+'"></div>').join('')+'</div><div class="chart-label"><span>'+utc(today-days+1)+'</span><span>'+utc(today)+' · max '+max+'</span></div>'}
+function analytics(detailed,d){const metrics='<div class="metrics">'+metric('Registered accounts',d.total,'Current server accounts')+metric('New in 7 days',d.new7,'Current registered accounts')+metric('Suspended',d.suspended,'Server access blocked')+metric('DAU',d.dau,'Unique today (UTC)')+metric('WAU',d.wau,'Unique last 7 UTC days')+metric('MAU',d.mau,'Unique last 30 UTC days')+'</div>';
+ const base=heading(detailed?'Analytics':'Community overview','Account activity is based on authenticated app check-ins. Tracking began '+date(d.tracking)+'. Windows are partial until enough days have elapsed.')+metrics+panel('Signups · last 30 days',chart(d.signups,d.today,30))+panel('Active readers · last 30 days',chart(d.active,d.today,30,Math.floor(d.tracking/86400)));
+ if(!detailed)return base;
+ const pct=(row,n)=>row.day+n>=d.today?'Pending':(100*row['d'+n]/row.size).toFixed(0)+'% ('+row['d'+n]+'/'+row.size+')';
+ return base+panel('Signups · last 90 days',chart(d.signups,d.today,90))+panel('Weekly registrations',table(['Week starting (UTC)','Current accounts'],d.weekly.map(r=>'<tr><td>'+esc(r.week)+'</td><td>'+r.n+'</td></tr>')))+panel('Monthly registrations',table(['Month (UTC)','Current accounts'],d.monthly.map(r=>'<tr><td>'+esc(r.month)+'</td><td>'+r.n+'</td></tr>')))+panel('Signup cohort retention · UTC', '<p class="small">Exact-day return rates among existing accounts registered since tracking began. Incomplete days are pending.</p>'+table(['Signup day','Cohort','Day 1','Day 7','Day 30'],d.cohorts.map(r=>'<tr><td>'+utc(r.day)+'</td><td>'+r.size+'</td><td>'+pct(r,1)+'</td><td>'+pct(r,7)+'</td><td>'+pct(r,30)+'</td></tr>')));
+}
+function userRows(d){cache=d.users;pages=d.pages;return table(['Reader','Joined','Last login','Status','Sessions','Actions'],d.users.map(u=>'<tr><td><strong>'+esc(u.name)+'</strong><span class="email">'+esc(u.email)+'</span></td><td>'+date(u.created_at)+'</td><td>'+date(u.last_login)+'</td><td><span class="pill '+(u.suspended?'warn':'')+'">'+(u.is_admin?'Admin':u.suspended?'Suspended':'Active')+'</span><div class="small">'+(u.email_verified_at?'Verified':'Unverified')+'</div></td><td>'+u.active_sessions+'</td><td><div class="actions">'+(u.is_admin?'Protected':action(u.suspended?'Restore':'Suspend',u.suspended?'restore':'suspend',u.id)+action('Revoke','revoke',u.id,u.active_sessions?'':'disabled')+action('Delete','delete',u.id,'class="danger"'))+'</div></td></tr>'))+'<div class="pager"><span>'+d.matching+' users · page '+page+' of '+pages+'</span><div>'+action('Previous','prev','',page<=1?'disabled':'')+action('Next','next','',page>=pages?'disabled':'')+'</div></div>'}
+async function loadUsers(){if(tab!=='users')return;const order=++seq;try{const d=await api('users?page='+page+'&search='+encodeURIComponent(search)+'&status='+status);if(tab==='users'&&order===seq)$('user-results').innerHTML=userRows(d)}catch(e){notice(e.message)}}
+const announcementForm=()=>'<form id="announcement-form" class="form-grid"><input type="hidden" name="id"><label>Title<input required name="title" maxlength="120"></label><label>Message<textarea required name="message" maxlength="2000"></textarea></label><label class="check"><input type="checkbox" name="published"> Publish to Bookkhar</label><div class="actions"><button class="primary" type="submit">Save announcement</button><button type="reset">Clear</button></div></form>';
+async function render(){
+ const order=++seq;notice();content.innerHTML='<p>Loading…</p>';
  try{
- const d=await api('users?page='+page+'&search='+encodeURIComponent(search));
- $('total').textContent=d.totals.users.toLocaleString();$('new').textContent=d.totals.last7.toLocaleString();$('sessions').textContent=d.totals.sessions.toLocaleString();
- pages=d.pages;
- $('rows').innerHTML=d.users.length?d.users.map(u=>'<tr><td><strong>'+escaped(u.name)+'</strong><span class="email">'+escaped(u.email)+'</span></td><td>'+fmt(u.created_at)+'</td><td><span class="pill">'+(u.email_verified_at?'Verified':'Unverified')+'</span></td><td>'+Number(u.active_sessions||0)+'</td><td><button type="button" class="button" data-revoke="'+escaped(u.id)+'" data-name="'+escaped(u.name)+'" '+(u.active_sessions?'':'disabled')+'>Revoke sessions</button></td></tr>').join(''):'<tr><td colspan="5">No matching registered users.</td></tr>';
- $('pagination').textContent='Page '+page+' of '+pages+' · '+d.matching+' matching users';$('prev').disabled=page<=1;$('next').disabled=page>=pages;message('');
- }catch(err){message(err.message)}
+ if(tab==='users'){content.innerHTML=heading('User management','Manage verified accounts. Private journals are never stored here.')+'<section class="panel"><div class="panel-head"><div class="controls"><input id="search" type="search" placeholder="Search names or emails" aria-label="Search users" value="'+esc(search)+'"><select id="status" aria-label="Account status"><option value="">All accounts</option><option value="active">Active</option><option value="suspended">Suspended</option></select></div><button class="button" data-action="export">Export CSV</button></div><div id="user-results">Loading…</div></section>';$('status').value=status;await loadUsers();return}
+ const path=tab==='overview'?'analytics':tab,d=await api(path);if(order!==seq)return;
+ if(tab==='overview'||tab==='analytics'){content.innerHTML=analytics(tab==='analytics',d);return}
+ cache=d.items||[];
+ if(tab==='announcements'){content.innerHTML=heading('Announcements','Publish updates to the online app, or save them as drafts.')+panel('Create or edit',announcementForm())+'<section class="panel">'+cache.map(a=>'<article class="item"><h3>'+esc(a.title)+' <span class="pill">'+(a.published?'Published':'Draft')+'</span></h3><p>'+esc(a.message)+'</p><div class="actions">'+action('Edit','edit-announcement',a.id)+action('Delete','delete-announcement',a.id,'class="danger"')+'</div></article>').join('')+'</section>'}
+ if(tab==='feedback'){content.innerHTML=heading('Feedback','Latest 200 submissions from signed-in users.')+'<section class="panel">'+(cache.length?cache.map(f=>'<article class="item"><h3>'+esc(f.category)+' · '+esc(f.status)+'</h3><div class="small">'+esc(f.name)+' · '+esc(f.email)+' · '+date(f.created_at)+'</div><p>'+esc(f.message)+'</p><div class="actions">'+action(f.status==='open'?'Mark closed':'Reopen','feedback',f.id)+'</div></article>').join(''):'<div class="item">No feedback yet.</div>')+'</section>'}
+ if(tab==='audit'){content.innerHTML=heading('Admin audit log','Latest 200 recorded administrative actions.')+panel('Activity',table(['When','Administrator','Action','Target ID'],cache.map(a=>'<tr><td>'+date(a.created_at)+'</td><td>'+esc(a.actor_email||a.actor_id)+'</td><td>'+esc(a.action)+'</td><td>'+esc(a.target_id||'—')+'</td></tr>')))}
+ if(tab==='settings'){content.innerHTML=heading('Settings','Control online access while maintaining administrator access.')+panel('Maintenance mode','<p>Currently <strong>'+(d.maintenance?'enabled':'disabled')+'</strong>. Existing online users are checked periodically. Offline journals remain accessible when disconnected; they are not erased.</p><div class="actions">'+action(d.maintenance?'Disable maintenance':'Enable maintenance','maintenance',d.maintenance?'off':'on')+'</div>')}
+ }catch(e){if(order===seq){content.textContent='Unable to load this section.';notice(e.message)}}
 }
-async function start(){
- try{const d=await api('me');$('identity').textContent='✦ '+d.admin.email;$('dashboard').hidden=false;await load()}
- catch(err){$('identity').textContent='Access restricted';message(err.message+' Log in through the main app with an email listed in the server-side ADMIN_EMAILS setting.')}
-}
-$('search').addEventListener('input',e=>{clearTimeout(timer);timer=setTimeout(()=>{search=e.target.value.trim();page=1;load()},260)});
-$('prev').addEventListener('click',()=>{if(page>1){page--;load()}});
-$('next').addEventListener('click',()=>{if(page<pages){page++;load()}});
-$('rows').addEventListener('click',async e=>{
- const btn=e.target.closest('[data-revoke]');if(!btn)return;
- if(!confirm('Sign out all sessions for '+btn.dataset.name+'? This does not delete the account.'))return;
- btn.disabled=true;try{await api('revoke',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({userId:btn.dataset.revoke})});await load()}catch(err){message(err.message);btn.disabled=false}
+$('nav').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(!b)return;tab=b.dataset.tab;for(const n of $('nav').querySelectorAll('button'))n.removeAttribute('aria-current');b.setAttribute('aria-current','page');render()});
+content.addEventListener('input',e=>{if(e.target.id==='search'){search=e.target.value;page=1;clearTimeout(timer);timer=setTimeout(loadUsers,250)}});
+content.addEventListener('change',e=>{if(e.target.id==='status'){status=e.target.value;page=1;loadUsers()}});
+content.addEventListener('submit',async e=>{if(e.target.id!=='announcement-form')return;e.preventDefault();const f=e.target.elements;try{await api('announcements',{id:f.id.value||undefined,title:f.title.value,message:f.message.value,published:f.published.checked});await render();notice('Announcement saved.',true)}catch(err){notice(err.message)}});
+content.addEventListener('click',async e=>{
+ const b=e.target.closest('[data-action]');if(!b)return;const a=b.dataset.action,i=b.dataset.id;
+ if(a==='prev'||a==='next'){page+=a==='prev'?-1:1;loadUsers();return}
+ if(a==='export'){try{const r=await fetch('/api/admin/export',{credentials:'same-origin',cache:'no-store'});if(!r.ok)throw Error('Export failed.');const url=URL.createObjectURL(await r.blob()),link=document.createElement('a');link.href=url;link.download='bookkhar-users.csv';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}catch(err){notice(err.message)}return}
+ const item=cache.find(x=>x.id===i);let path=a,data={userId:i};
+ if(a==='edit-announcement'){const f=$('announcement-form').elements;f.id.value=item.id;f.title.value=item.title;f.message.value=item.message;f.published.checked=Boolean(item.published);f.title.focus();return}
+ if(a==='delete'){const entered=prompt('Permanently delete this server account and its server activity/feedback. Local journals are not erased. Type '+item.email+' to confirm.');if(entered!==item.email)return;data.confirm=entered}
+ else if(['suspend','restore','revoke'].includes(a)){if(!confirm(a+' access for '+item.email+'?'))return}
+ else if(a==='delete-announcement'){if(!confirm('Delete this announcement?'))return;data={id:i}}
+ else if(a==='feedback')data={id:i,status:item.status==='open'?'closed':'open'};
+ else if(a==='maintenance'){if(!confirm(i==='on'?'Enable maintenance and block non-admin online access?':'Disable maintenance?'))return;path='settings';data={maintenance:i==='on'}}
+ else return;
+ b.disabled=true;try{await api(path,data);await render();notice('Change saved.',true)}catch(err){notice(err.message);b.disabled=false}
 });
-start();
+(async()=>{try{const d=await api('me');$('identity').textContent=d.admin.email;$('dashboard').hidden=false;await render()}catch(e){$('identity').textContent='Access restricted';notice(e.message)}})();
